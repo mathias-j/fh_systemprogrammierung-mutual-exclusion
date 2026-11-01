@@ -1,22 +1,37 @@
+/**
+ * @file main.c
+ * @author Mathias Jochum
+ * @brief Two tasks increment a shared counter at the same time
+ * @date 2024-11-03
+ *
+ * @copyright Copyright (c) 2024
+ */
+
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
-#include <stdio.h>
+#include <freertos/task.h>
+#include <inttypes.h>
 
-static volatile uint32_t value = 0LLU;
+//! Number of increments each task performs
+#define INCREMENTS_PER_TASK 1000000
+
+//! Shared counter. volatile forces a memory access in every loop iteration,
+//! otherwise the compiler may merge the loop into a single addition.
+static volatile uint32_t value = 0;
 
 static const char *TAG = "main";
 
 /**
- * @brief Task that increments the variable value 1000000 times
- * 
+ * @brief Task that increments the shared counter INCREMENTS_PER_TASK times
+ *
  * @param param Task parameter (not used)
  */
-void taskIncrement(void *param)
+static void increment_task(void *param)
 {
     (void)param;
 
-    for (int i = 0; i < 1000000; i++)
+    for (uint32_t i = 0; i < INCREMENTS_PER_TASK; i++)
     {
         value++;
     }
@@ -29,27 +44,27 @@ void taskIncrement(void *param)
  */
 void app_main(void)
 {
-    vTaskPrioritySet(NULL, 5); // Set main task priority to 5 - higher than the worker tasks
+    // Set main task priority to 5 - higher than the worker tasks
+    vTaskPrioritySet(NULL, 5);
 
     // Start the two worker tasks with a lower priority than the main task
-    if (xTaskCreate(taskIncrement, "increment_1", configMINIMAL_STACK_SIZE,
-                    NULL, 4, NULL) != pdPASS ||
-        xTaskCreate(taskIncrement, "increment_2", configMINIMAL_STACK_SIZE,
-                    NULL, 4, NULL) != pdPASS)
+    if (xTaskCreate(increment_task, "increment_1", 4096, NULL, 4, NULL) !=
+            pdPASS ||
+        xTaskCreate(increment_task, "increment_2", 4096, NULL, 4, NULL) !=
+            pdPASS)
     {
         ESP_LOGE(TAG, "Error creating tasks");
+        return;
     }
 
-    const uint64_t startTime_us = esp_timer_get_time();
+    const int64_t start_time_us = esp_timer_get_time();
 
-    vTaskPrioritySet(NULL, 3); // Set main task priority to 3 - lower than the worker tasks
+    // Set main task priority to 3 - lower than the worker tasks. The main task
+    // continues as soon as no worker task is ready to run any more.
+    vTaskPrioritySet(NULL, 3);
 
-    const uint64_t difTime_ms = (esp_timer_get_time() - startTime_us) / 1000;
+    const int64_t elapsed_ms = (esp_timer_get_time() - start_time_us) / 1000;
 
-    printf("Value: %lu (used %llu ms)\n", value, difTime_ms);
-
-    for (;;)
-    {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+    ESP_LOGI(TAG, "Value: %" PRIu32 " (expected %d, used %" PRId64 " ms)",
+             value, 2 * INCREMENTS_PER_TASK, elapsed_ms);
 }
